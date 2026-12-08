@@ -27,6 +27,16 @@ final class BLEManager: NSObject, ObservableObject {
 
     @Published private(set) var log: [LogLine] = []
 
+    /// Decoded JSON frames seen on any notify channel, newest last.
+    @Published private(set) var frames: [Frame] = []
+
+    struct Frame: Identifiable {
+        let id = UUID()
+        let date: Date
+        let characteristic: String
+        let summary: String
+    }
+
     /// Manual write gate. Off by default, on purpose.
     @Published var allowWrite = false
     /// Second gate, only for characteristics that look like OTA endpoints.
@@ -183,6 +193,11 @@ final class BLEManager: NSObject, ObservableObject {
                 }
             }
             out += "\n"
+        }
+
+        out += "\n# decoded json frames\n"
+        for frame in frames {
+            out += "[\(frame.characteristic)] \(frame.summary)\n"
         }
 
         out += "\n# log\n"
@@ -343,6 +358,13 @@ extension BLEManager: CBPeripheralDelegate {
             .value = hex
 
         append(.rx, "\(characteristic.uuid.uuidString) → \(hex)")
+
+        // The Drops protocol is JSON over BLE: decode it so the journal is readable.
+        if let summary = ProtocolJSON.summary(data) {
+            append(.info, "JSON: \(summary)")
+            frames.append(Frame(date: Date(), characteristic: characteristic.uuid.uuidString, summary: summary))
+            if frames.count > 500 { frames.removeFirst(frames.count - 500) }
+        }
 
         // Well-known values worth decoding for a human.
         if characteristic.uuid == CBUUID(string: "2A19"), let first = data.first {
