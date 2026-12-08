@@ -1,0 +1,388 @@
+import Foundation
+import CoreBluetooth
+import Combine
+
+/// Owns the CBCentralManager and walks the GATT tree of one peripheral.
+///
+/// Design notes for the firmware work that comes later:
+/// - The manager never writes to a characteristic on its own. Only `writeValue(_:to:)`
+///   does, and it is gated behind `allowWrite`.
+/// - `allowWrite` is false until the user flips the switch in the UI, and it stays
+///   false for any characteristic that `looksLikeOTA` unless `allowOTAWrites` is on.
+///   A stray write into an OTA characteristic is a reliable way to brick earbuds.
+final class BLEManager: NSObject, ObservableObject {
+
+    // MARK: Published state
+
+    @Published private(set) var centralState: CBManagerState = .unknown
+    @Published private(set) var devices: [DiscoveredDevice] = []
+    @Published private(set) var isScanning = false
+
+    @Published private(set) var connectedName: String?
+    @Published private(set) var connectedID: UUID?
+    @Published private(set) var services: [GATTServiceNode] = []
+
+    @Published private(set) var batteryLevel: Int?
+    @Published private(set) var deviceInfo: [String: String] = [:]
+
+    @Published private(set) var log: [LogLine] = []
+
+    /// Manual write gate. Off by default, on purpose.
+    @Published var allowWrite = false
+    /// Second gate, only for characteristics that look like OTA endpoints.
+    @Published var allowOTAWrites = false
+
+    struct LogLine: Identifiable {
+        let id = UUID()
+        let date: Date
+        let direction: Direction
+        let text: String
+
+        enum Direction: String {
+            case info = "·"
+            case tx = "→"
+            case rx = "←"
+            case error = "!"
+        }
+    }
+
+    // MARK: Private
+
+    private var central: CBCentralManager!
+    private var peripherals: [UUID: CBPeripheral] = [:]
+    private var current: CBPeripheral?
+    private var characteristicRefs: [String: CBCharacteristic] = [:]
+
+    override init() {
+        super.init()
+        central = CBCentralManager(delegate: self, queue: .main)
+    }
+
+    // MARK: Scanning
+
+    func startScan() {
+        guard central.state == .poweredOn else {
+            append(.error, "Bluetooth не готов: \(GATTNames.managerState(central.state))")
+            return
+        }
+        devices.removeAll()
+        peripherals.removeAll()
+        central.scanForPeripherals(
+            withServices: nil,
+            options: [CBCentralManagerScanOptionAllowDuplicatesKey: false]
+        )
+        isScanning = true
+        append(.info, "Сканирование запущено")
+    }
+
+    func stopScan() {
+        central.stopScan()
+        isScanning = false
+        append(.info, "Сканирование остановлено")
+    }
+
+    // MARK: Connection
+
+    func connect(_ device: DiscoveredDevice) {
+        guard let peripheral = peripherals[device.id] else { return }
+        stopScan()
+        disconnect()
+        current = peripheral
+        peripheral.delegate = self
+        connectedName = device.name
+        connectedID = device.id
+        services.removeAll()
+        characteristicRefs.removeAll()
+        batteryLevel = nil
+        deviceInfo.removeAll()
+        append(.info, "Подключение к \(device.name)…")
+        central.connect(peripheral, options: nil)
+    }
+
+    func disconnect() {
+        if let current {
+            central.cancelPeripheralConnection(current)
+            append(.info, "Отключение от \(current.name ?? "устройства")")
+        }
+        current = nil
+        connectedName = nil
+        connectedID = nil
+        services.removeAll()
+        characteristicRefs.removeAll()
+    }
+
+    // MARK: Reading
+
+    /// Re-reads every readable characteristic. Read-only, always safe.
+    func readAll() {
+        guard let current, current.state == .connected else { return }
+        for service in current.services ?? [] {
+            for characteristic in service.characteristics ?? [] where characteristic.properties.contains(.read) {
+                current.readValue(for: characteristic)
+            }
+        }
+        append(.info, "Запрошено чтение всех читаемых характеристик")
+    }
+
+    /// Subscribes to every notifying characteristic. Safe: notifications are inbound only.
+    func subscribeAll() {
+        guard let current, current.state == .connected else { return }
+        for service in current.services ?? [] {
+            for characteristic in service.characteristics ?? [] where characteristic.properties.contains(.notify) || characteristic.properties.contains(.indicate) {
+                current.setNotifyValue(true, for: characteristic)
+            }
+        }
+        append(.info, "Подписка на все notify/indicate")
+    }
+
+    // MARK: Writing (gated)
+
+    func writeValue(_ data: Data, to characteristicID: String) {
+        guard let current, let characteristic = characteristicRefs[characteristicID] else { return }
+        guard allowWrite else {
+            append(.error, "Запись запрещена: включите тумблер «Разрешить запись»")
+            return
+        }
+        let node = services.flatMap(\.characteristics).first { $0.uuid == characteristicID }
+        if node?.looksLikeOTA == true && !allowOTAWrites {
+            append(.error, "Похоже на OTA-характеристику. Нужен второй тумблер, чтобы писать сюда.")
+            return
+        }
+        let type: CBCharacteristicWriteType = characteristic.properties.contains(.write) ? .withResponse : .withoutResponse
+        current.writeValue(data, for: characteristic, type: type)
+        append(.tx, "\(characteristicID) ← \(data.hexString)")
+    }
+
+    // MARK: Log
+
+    private func append(_ direction: LogLine.Direction, _ text: String) {
+        let line = LogLine(date: Date(), direction: direction, text: text)
+        log.append(line)
+        if log.count > 2000 { log.removeFirst(log.count - 2000) }
+    }
+
+    /// Plain-text dump of the whole walk, in the shape used by nRF Connect.
+    /// This is what to paste back for the OTA protocol analysis.
+    func exportDump() -> String {
+        var out = "# Drops Lab GATT dump\n"
+        out += "# device: \(connectedName ?? "—")\n"
+        out += "# date: \(ISO8601DateFormatter().string(from: Date()))\n"
+        out += "# firmware: \(deviceInfo["Firmware Revision String"] ?? "—")\n"
+        out += "# battery: \(batteryLevel.map(String.init) ?? "—")\n\n"
+
+        for service in services {
+            out += "SERVICE \(service.uuid)  \(service.name)\(service.isStandard ? "" : "  [VENDOR]")\n"
+            for characteristic in service.characteristics {
+                out += "  CHAR \(characteristic.uuid)  \(characteristic.name)\n"
+                out += "    props: \(characteristic.properties.joined(separator: ", "))\n"
+                if let value = characteristic.value {
+                    out += "    value: \(value)\n"
+                }
+                for descriptor in characteristic.descriptors {
+                    out += "    desc: \(descriptor)\n"
+                }
+            }
+            out += "\n"
+        }
+
+        out += "\n# log\n"
+        for line in log {
+            out += "\(line.direction.rawValue) \(line.text)\n"
+        }
+        return out
+    }
+
+    func clearLog() {
+        log.removeAll()
+    }
+}
+
+// MARK: - CBCentralManagerDelegate
+
+extension BLEManager: CBCentralManagerDelegate {
+
+    func centralManagerDidUpdateState(_ central: CBCentralManager) {
+        centralState = central.state
+        append(.info, "Состояние Bluetooth: \(GATTNames.managerState(central.state))")
+    }
+
+    func centralManager(_ central: CBCentralManager,
+                        didDiscover peripheral: CBPeripheral,
+                        advertisementData: [String: Any],
+                        rssi RSSI: NSNumber) {
+        let name = (advertisementData[CBAdvertisementDataLocalNameKey] as? String)
+            ?? peripheral.name
+            ?? "Без имени"
+
+        var advertised: [String] = []
+        if let services = advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID] {
+            advertised = services.map(\.uuidString)
+        }
+        if let overflow = advertisementData[CBAdvertisementDataOverflowServiceUUIDsKey] as? [CBUUID] {
+            advertised += overflow.map { $0.uuidString + " (overflow)" }
+        }
+        if let tx = advertisementData[CBAdvertisementDataTxPowerLevelKey] as? NSNumber {
+            advertised.append("tx \(tx.intValue) dBm")
+        }
+        if advertisementData[CBAdvertisementDataIsConnectable] as? Bool == true {
+            advertised.append("connectable")
+        }
+
+        peripherals[peripheral.identifier] = peripheral
+
+        let entry = DiscoveredDevice(
+            id: peripheral.identifier,
+            name: name,
+            rssi: RSSI.intValue,
+            advertised: advertised
+        )
+
+        if let index = devices.firstIndex(where: { $0.id == entry.id }) {
+            devices[index] = entry
+        } else {
+            devices.append(entry)
+            append(.info, "Найдено: \(name) (\(RSSI.intValue) dBm)")
+        }
+        devices.sort { $0.rssi > $1.rssi }
+    }
+
+    func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
+        append(.info, "Подключено: \(peripheral.name ?? "—")")
+        connectedName = peripheral.name ?? connectedName
+        peripheral.discoverServices(nil)
+    }
+
+    func centralManager(_ central: CBCentralManager,
+                        didFailToConnect peripheral: CBPeripheral,
+                        error: Error?) {
+        append(.error, "Не удалось подключиться: \(error?.localizedDescription ?? "—")")
+        current = nil
+        connectedName = nil
+        connectedID = nil
+    }
+
+    func centralManager(_ central: CBCentralManager,
+                        didDisconnectPeripheral peripheral: CBPeripheral,
+                        error: Error?) {
+        append(.info, "Отключено\(error.map { ": \($0.localizedDescription)" } ?? "")")
+        current = nil
+        connectedName = nil
+        connectedID = nil
+    }
+}
+
+// MARK: - CBPeripheralDelegate
+
+extension BLEManager: CBPeripheralDelegate {
+
+    func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
+        if let error {
+            append(.error, "Ошибка обнаружения сервисов: \(error.localizedDescription)")
+            return
+        }
+        for service in peripheral.services ?? [] {
+            let node = GATTServiceNode(
+                uuid: service.uuid.uuidString,
+                name: GATTNames.service(service.uuid)
+            )
+            services.append(node)
+            peripheral.discoverCharacteristics(nil, for: service)
+        }
+        append(.info, "Сервисов найдено: \(services.count)")
+    }
+
+    func peripheral(_ peripheral: CBPeripheral,
+                    didDiscoverCharacteristicsFor service: CBService,
+                    error: Error?) {
+        if let error {
+            append(.error, "Ошибка характеристик: \(error.localizedDescription)")
+            return
+        }
+        guard let node = services.first(where: { $0.uuid == service.uuid.uuidString }) else { return }
+
+        for characteristic in service.characteristics ?? [] {
+            let charNode = GATTCharacteristicNode(
+                uuid: characteristic.uuid.uuidString,
+                name: GATTNames.characteristic(characteristic.uuid),
+                properties: GATTNames.property(characteristic.properties),
+                rawProperties: characteristic.properties
+            )
+            node.characteristics.append(charNode)
+            characteristicRefs[characteristic.uuid.uuidString] = characteristic
+
+            if !characteristic.properties.intersection([.read, .notify, .indicate]).isEmpty {
+                peripheral.discoverDescriptors(for: characteristic)
+            }
+            if characteristic.properties.contains(.read) {
+                peripheral.readValue(for: characteristic)
+            }
+        }
+    }
+
+    func peripheral(_ peripheral: CBPeripheral,
+                    didDiscoverDescriptorsFor characteristic: CBCharacteristic,
+                    error: Error?) {
+        guard let node = services
+            .flatMap(\.characteristics)
+            .first(where: { $0.uuid == characteristic.uuid.uuidString }) else { return }
+
+        node.descriptors = (characteristic.descriptors ?? []).map {
+            "\($0.uuid.uuidString) \(GATTNames.descriptor($0.uuid))"
+        }
+    }
+
+    func peripheral(_ peripheral: CBPeripheral,
+                    didUpdateValueFor characteristic: CBCharacteristic,
+                    error: Error?) {
+        guard error == nil, let data = characteristic.value else { return }
+        let hex = data.hexString
+
+        services
+            .flatMap(\.characteristics)
+            .first { $0.uuid == characteristic.uuid.uuidString }?
+            .value = hex
+
+        append(.rx, "\(characteristic.uuid.uuidString) → \(hex)")
+
+        // Well-known values worth decoding for a human.
+        if characteristic.uuid == CBUUID(string: "2A19"), let first = data.first {
+            batteryLevel = Int(first)
+            append(.info, "Заряд: \(first)%")
+        }
+
+        if characteristic.uuid == CBUUID(string: "2A26") || characteristic.uuid == CBUUID(string: "2A24") || characteristic.uuid == CBUUID(string: "2A29") || characteristic.uuid == CBUUID(string: "2A25") {
+            let key = GATTNames.characteristic(characteristic.uuid)
+            let text = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .controlCharacters) ?? hex
+            deviceInfo[key] = text
+            append(.info, "\(key): \(text)")
+        }
+    }
+
+    func peripheral(_ peripheral: CBPeripheral,
+                    didWriteValueFor characteristic: CBCharacteristic,
+                    error: Error?) {
+        if let error {
+            append(.error, "Запись не удалась: \(error.localizedDescription)")
+        } else {
+            append(.info, "Запись подтверждена: \(characteristic.uuid.uuidString)")
+        }
+    }
+
+    func peripheral(_ peripheral: CBPeripheral,
+                    didUpdateNotificationStateFor characteristic: CBCharacteristic,
+                    error: Error?) {
+        if let error {
+            append(.error, "Подписка не удалась: \(error.localizedDescription)")
+        } else {
+            append(.info, "Подписка \(characteristic.isNotifying ? "включена" : "выключена"): \(characteristic.uuid.uuidString)")
+        }
+    }
+}
+
+// MARK: - Helpers
+
+extension Data {
+    var hexString: String {
+        map { String(format: "%02X", $0) }.joined(separator: " ")
+    }
+}
