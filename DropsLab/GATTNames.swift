@@ -100,7 +100,7 @@ enum GATTNames {
         return services[key] != nil || (key.count == 4 && isStandardUUID(uuidString))
     }
 
-    static func property(_ p: CBCharacteristicProperties) -> String {
+    static func property(_ p: CBCharacteristicProperties) -> [String] {
         var out: [String] = []
         if p.contains(.read) { out.append("read") }
         if p.contains(.write) { out.append("write") }

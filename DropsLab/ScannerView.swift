@@ -149,7 +149,7 @@ struct ServiceSection: View {
         } header: {
             VStack(alignment: .leading, spacing: 2) {
                 Text(service.name)
-                    .foregroundStyle(service.isStandard ? .secondary : .purple)
+                    .foregroundStyle(service.isStandard ? Color.secondary : Color.purple)
                 Text(service.uuid)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
