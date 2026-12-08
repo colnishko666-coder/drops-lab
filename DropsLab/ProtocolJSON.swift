@@ -27,10 +27,12 @@ enum ProtocolJSON {
     /// Pretty-prints a frame so a human can read the journal.
     static func pretty(_ data: Data) -> String? {
         guard let object = decode(data) else { return nil }
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        guard let encoded = try? encoder.encode(object),
-              let text = String(data: encoded, encoding: .utf8) else {
+        // JSONSerialization, not JSONEncoder: the value is `[String: Any]`, which is
+        // not Encodable. This also keeps key order stable enough to read.
+        guard let encoded = try? JSONSerialization.data(
+            withJSONObject: object,
+            options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        ), let text = String(data: encoded, encoding: .utf8) else {
             return String(data: data, encoding: .utf8)
         }
         return text
