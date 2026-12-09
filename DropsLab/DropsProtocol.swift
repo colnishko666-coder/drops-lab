@@ -114,7 +114,9 @@ enum DropsProtocol {
     /// The `f2{f1{…}}` frame the earbuds send whenever anything changes. It carries the
     /// whole picture, including serials and per-unit firmware.
     struct DeviceStatus {
-        struct Unit {
+        /// Named `HardwareUnit`, not `Unit`: `Foundation` already defines `Unit`, and the
+        /// bare name silently resolved to it, breaking the initialiser.
+        struct HardwareUnit {
             let serial: String
             let firmware: String
             /// `f1` in the unit block: 1 = left, 2 = right, 3 = case.
@@ -125,7 +127,7 @@ enum DropsProtocol {
         var batteryField2: Int?
         var batteryField3: Int?
         var noise: NoiseMode?
-        var units: [Unit] = []
+        var units: [HardwareUnit] = []
         /// Name the phone reported to the earbuds, e.g. "vivo Y35".
         var phoneName: String?
         /// Opaque string the earbuds keep in `f4{f3}`. Meaning unknown.
@@ -221,7 +223,7 @@ enum DropsProtocol {
                 if let version = nested(unit, 3), let value = text(version, 2) {
                     firmware = value
                 }
-                status.units.append(Unit(serial: serial, firmware: firmware, role: role))
+                status.units.append(HardwareUnit(serial: serial, firmware: firmware, role: role))
             }
         }
 
