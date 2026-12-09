@@ -1,42 +1,88 @@
 import SwiftUI
 
-/// Live view of the decoded protocol plus a gated command console.
+/// Live view of both protocols the Drops speak, plus a gated command console.
 ///
-/// The console exists because the protocol is JSON: once the command vocabulary is
-/// known, sending a command is one object written to the write characteristic.
-/// Nothing is sent until the user turns writes on and types a command deliberately.
+/// There are two independent wire formats on one device:
+/// - `EA85AA00-…-EE16` — JSON. Readable as-is.
+/// - `14BFA8AF-…-8A97` — protobuf behind a small frame header.
+/// Both are journalled here side by side, which is how the field numbers of the
+/// protobuf channel get their meaning: correlate them with the JSON events.
 struct ProtocolView: View {
     @EnvironmentObject var ble: BLEManager
     @State private var command = ""
     @State private var sent: String?
+    @State private var filter: Filter = .all
 
-    private let writeUUID = "EA85AA00-E701-4D5D-96B9-F38AE3D7EE17"
+    private let jsonWriteUUID = "EA85AA00-E701-4D5D-96B9-F38AE3D7EE17"
+    private let protoWriteUUID = "14BFA8AF-F184-4487-BA10-C23450958A96"
+
+    enum Filter: String, CaseIterable {
+        case all = "Все"
+        case json = "JSON"
+        case proto = "PB"
+    }
+
+    private var visibleFrames: [BLEManager.Frame] {
+        switch filter {
+        case .all: return ble.frames
+        case .json: return ble.frames.filter { $0.kind == .json }
+        case .proto: return ble.frames.filter { $0.kind == .proto }
+        }
+    }
 
     var body: some View {
         NavigationStack {
             List {
                 Section {
-                    Text("Наушники говорят JSON'ом поверх BLE. Это видно из живого уведомления.")
+                    Text("Наушники говорят на двух протоколах сразу: JSON на EA85AA00 и protobuf на 14BFA8AF.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
 
-                Section("Журнал событий") {
-                    if ble.frames.isEmpty {
+                Section("Журнал кадров") {
+                    Picker("Фильтр", selection: $filter) {
+                        ForEach(Filter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+
+                    if visibleFrames.isEmpty {
                         Text("Пока пусто. Подключитесь и включите notify.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
-                    ForEach(ble.frames.reversed()) { frame in
+                    ForEach(visibleFrames.reversed()) { frame in
                         VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 6) {
+                                Text(frame.kind.rawValue)
+                                    .font(.caption2.bold())
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background(frame.kind == .json ? Color.green.opacity(0.2) : Color.blue.opacity(0.2))
+                                    .clipShape(Capsule())
+                                Text(frame.date.formatted(date: .omitted, time: .standard))
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
                             Text(frame.summary)
-                                .font(.system(.caption, design: .monospaced))
+                                .font(.system(.caption2, design: .monospaced))
                                 .textSelection(.enabled)
-                            Text(frame.date.formatted(date: .omitted, time: .standard))
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
                         }
                     }
+                }
+
+                Section {
+                    LabeledContent("Версия прошивки", value: ble.firmwareVersion ?? "—")
+                    TextField("например 83.6", text: Binding(
+                        get: { ble.firmwareVersion ?? "" },
+                        set: { ble.firmwareVersion = $0.isEmpty ? nil : $0 }
+                    ))
+                    .font(.system(.caption, design: .monospaced))
+                    .autocorrectionDisabled()
+                    Text("Версия видна только в приложении Алиса. Впишите её сюда — она попадёт в дамп.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                } header: {
+                    Text("Прошивка")
                 }
 
                 Section {
@@ -59,18 +105,21 @@ struct ProtocolView: View {
                             .foregroundStyle(.secondary)
                     }
                 } header: {
-                    Text("Консоль")
+                    Text("Консоль JSON")
                 } footer: {
-                    Text("Команды пишутся в \(writeUUID). Незнакомая команда может навредить наушникам — отправляйте только то, что понятно.")
+                    Text("Команды пишутся в \(jsonWriteUUID). Незнакомая команда может навредить наушникам — отправляйте только то, что понятно.")
                 }
 
                 Section("Что уже известно") {
-                    LabeledContent("Формат", value: "JSON")
+                    LabeledContent("JSON-канал", value: "EA85AA00 … EE16 / EE17")
+                    LabeledContent("PB-канал", value: "14BFA8AF … 8A97 / 8A96")
                     LabeledContent("event", value: "stev — состояние")
                     LabeledContent("side", value: "l / r")
                     LabeledContent("sid / sibsid", value: "сессии наушников")
                     LabeledContent("evfld.btcon", value: "подключение к телефону")
                     LabeledContent("evfld.mac", value: "MAC телефона")
+                    LabeledContent("PB префикс", value: "00 22, затем длина")
+                    LabeledContent("PB тело", value: "f1{f8{f1 f2 f3}}")
                 }
             }
             .navigationTitle("Протокол")
@@ -84,7 +133,7 @@ struct ProtocolView: View {
             sent = "Это не JSON-объект — не отправлено"
             return
         }
-        ble.writeValue(data, to: writeUUID)
+        ble.writeValue(data, to: jsonWriteUUID)
         sent = "Отправлено: \(command)"
     }
 }

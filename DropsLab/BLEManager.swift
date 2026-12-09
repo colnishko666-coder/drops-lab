@@ -27,15 +27,29 @@ final class BLEManager: NSObject, ObservableObject {
 
     @Published private(set) var log: [LogLine] = []
 
-    /// Decoded JSON frames seen on any notify channel, newest last.
+    /// Every frame seen on any notify channel, newest last.
     @Published private(set) var frames: [Frame] = []
 
     struct Frame: Identifiable {
         let id = UUID()
         let date: Date
         let characteristic: String
+        /// Human-readable decoding: JSON summary or protobuf tree.
         let summary: String
+        let raw: String
+        let kind: Kind
+
+        enum Kind: String {
+            case json = "JSON"
+            case proto = "PB"
+            case raw = "RAW"
+        }
     }
+
+    /// Firmware version, as the Alice app reports it. Yandex exposes no version
+    /// characteristic (there is no 180A service), so this cannot be read over BLE yet.
+    /// The value is what the user saw in Alice → Дропс → шестерёнка → «Обновление ПО».
+    @Published var firmwareVersion: String? = "83.6"
 
     /// Manual write gate. Off by default, on purpose.
     @Published var allowWrite = false
@@ -165,6 +179,31 @@ final class BLEManager: NSObject, ObservableObject {
 
     // MARK: Log
 
+    /// Classifies one inbound frame and files it in the journal.
+    ///
+    /// Two different protocols ride on this device at once, which is why both are tried:
+    /// `EA85AA00-…-EE16` speaks JSON, `14BFA8AF-…-8A97` speaks protobuf. Anything that
+    /// is neither is kept as raw hex so a new channel cannot slip past unnoticed.
+    private func record(_ uuid: String, data: Data) {
+        let frame: Frame
+        if let summary = ProtocolJSON.summary(data) {
+            frame = Frame(date: Date(), characteristic: uuid, summary: summary,
+                          raw: data.hexString, kind: .json)
+        } else if let decoded = ProtoDecode.dropsFrame(data) {
+            let body = ProtoDecode.body(decoded)
+            frame = Frame(date: Date(), characteristic: uuid,
+                          summary: "prefix=0x" + String(format: "%02X", decoded.prefix)
+                            + " " + ProtoDecode.compact(body),
+                          raw: data.hexString, kind: .proto)
+        } else {
+            frame = Frame(date: Date(), characteristic: uuid, summary: data.hexString,
+                          raw: data.hexString, kind: .raw)
+        }
+        frames.append(frame)
+        if frames.count > 800 { frames.removeFirst(frames.count - 800) }
+        append(.info, "\(frame.kind.rawValue): \(frame.summary)")
+    }
+
     private func append(_ direction: LogLine.Direction, _ text: String) {
         let line = LogLine(date: Date(), direction: direction, text: text)
         log.append(line)
@@ -177,7 +216,7 @@ final class BLEManager: NSObject, ObservableObject {
         var out = "# Drops Lab GATT dump\n"
         out += "# device: \(connectedName ?? "—")\n"
         out += "# date: \(ISO8601DateFormatter().string(from: Date()))\n"
-        out += "# firmware: \(deviceInfo["Firmware Revision String"] ?? "—")\n"
+        out += "# firmware: \(firmwareVersion ?? deviceInfo["Firmware Revision String"] ?? "—")\n"
         out += "# battery: \(batteryLevel.map(String.init) ?? "—")\n\n"
 
         for service in services {
@@ -195,9 +234,9 @@ final class BLEManager: NSObject, ObservableObject {
             out += "\n"
         }
 
-        out += "\n# decoded json frames\n"
+        out += "\n# decoded frames\n"
         for frame in frames {
-            out += "[\(frame.characteristic)] \(frame.summary)\n"
+            out += "[\(frame.kind.rawValue)] [\(frame.characteristic)] \(frame.summary)\n"
         }
 
         out += "\n# log\n"
@@ -359,12 +398,7 @@ extension BLEManager: CBPeripheralDelegate {
 
         append(.rx, "\(characteristic.uuid.uuidString) → \(hex)")
 
-        // The Drops protocol is JSON over BLE: decode it so the journal is readable.
-        if let summary = ProtocolJSON.summary(data) {
-            append(.info, "JSON: \(summary)")
-            frames.append(Frame(date: Date(), characteristic: characteristic.uuid.uuidString, summary: summary))
-            if frames.count > 500 { frames.removeFirst(frames.count - 500) }
-        }
+        record(characteristic.uuid.uuidString, data: data)
 
         // Well-known values worth decoding for a human.
         if characteristic.uuid == CBUUID(string: "2A19"), let first = data.first {
