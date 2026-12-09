@@ -12,6 +12,8 @@ struct ProtocolView: View {
     @State private var command = ""
     @State private var sent: String?
     @State private var filter: Filter = .all
+    @State private var candidateIndex = 0
+    @State private var commandResult: String?
 
     private let jsonWriteUUID = "EA85AA00-E701-4D5D-96B9-F38AE3D7EE17"
     private let protoWriteUUID = "14BFA8AF-F184-4487-BA10-C23450958A96"
@@ -175,6 +177,46 @@ struct ProtocolView: View {
                 }
 
                 Section {
+                    Text("Команда уходит в 14BFA8AF-…-8A96. Формат проверен по кадрам наушников, но сама команда шумодава — гипотеза: я её ещё не видел в эфире.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+
+                    ForEach(DropsProtocol.NoiseMode.allCases, id: \.self) { mode in
+                        Button {
+                            sendNoise(mode)
+                        } label: {
+                            HStack {
+                                Text(mode.title)
+                                Spacer()
+                                if ble.deviceStatus?.noise == mode {
+                                    Image(systemName: "checkmark")
+                                        .foregroundStyle(.green)
+                                }
+                            }
+                        }
+                        .disabled(!ble.allowWrite || !ble.isListening)
+                    }
+
+                    Picker("Вариант", selection: $candidateIndex) {
+                        ForEach(0..<DropsCommand.noiseCandidates(.active).count, id: \.self) { i in
+                            Text(DropsCommand.noiseCandidates(.active)[i].name).tag(i)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .disabled(!ble.allowWrite)
+
+                    if let commandResult {
+                        Text(commandResult)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                } header: {
+                    Text("Управление шумодавом")
+                } footer: {
+                    Text("Три варианта — это три гипотезы о форме команды. Включите запись, нажмите режим и смотрите на «Состояние наушников» выше: если режим сменился, вариант найден.")
+                }
+
+                Section {
                     Toggle("Разрешить запись", isOn: $ble.allowWrite)
                     TextField("{\"event\":\"...\"}", text: $command, axis: .vertical)
                         .font(.system(.caption, design: .monospaced))
@@ -213,6 +255,15 @@ struct ProtocolView: View {
             }
             .navigationTitle("Протокол")
         }
+    }
+
+    /// Sends one noise-mode candidate to the protobuf write characteristic.
+    private func sendNoise(_ mode: DropsProtocol.NoiseMode) {
+        let candidates = DropsCommand.noiseCandidates(mode)
+        guard candidateIndex < candidates.count else { return }
+        let candidate = candidates[candidateIndex]
+        ble.writeValue(candidate.data, to: protoWriteUUID)
+        commandResult = "Отправлено «\(candidate.name)» для «\(mode.title)»: \(candidate.data.hexString)"
     }
 
     private func sendCommand() {
