@@ -223,7 +223,7 @@ enum DropsProtocol {
                 if let version = nested(unit, 3), let value = text(version, 2) {
                     firmware = value
                 }
-                status.units.append(HardwareUnit(serial: serial, firmware: firmware, role: role))
+                status.units.append(DeviceStatus.HardwareUnit(serial: serial, firmware: firmware, role: role))
             }
         }
 
