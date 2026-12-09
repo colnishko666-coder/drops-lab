@@ -49,7 +49,7 @@ final class BLEManager: NSObject, ObservableObject {
     /// Firmware version, as the Alice app reports it. Yandex exposes no version
     /// characteristic (there is no 180A service), so this cannot be read over BLE yet.
     /// The value is what the user saw in Alice → Дропс → шестерёнка → «Обновление ПО».
-    @Published var firmwareVersion: String? = "83.6"
+    @Published var firmwareVersion: String? = "1.44.1"
 
     /// Manual write gate. Off by default, on purpose.
     @Published var allowWrite = false

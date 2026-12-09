@@ -72,7 +72,7 @@ struct ProtocolView: View {
 
                 Section {
                     LabeledContent("Версия прошивки", value: ble.firmwareVersion ?? "—")
-                    TextField("например 83.6", text: Binding(
+                    TextField("например 1.44.1", text: Binding(
                         get: { ble.firmwareVersion ?? "" },
                         set: { ble.firmwareVersion = $0.isEmpty ? nil : $0 }
                     ))
