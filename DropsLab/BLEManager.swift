@@ -60,14 +60,25 @@ final class BLEManager: NSObject, ObservableObject {
     /// guesswork about protobuf field numbers into a real correlation.
     @Published private(set) var marks: [Mark] = []
 
+    /// Number of characteristics currently subscribed. The UI shows this as a
+    /// readiness light: markers tapped before a subscription is live are useless.
+    @Published private(set) var subscribedCount = 0
+
+    /// True when at least one notify channel is live, i.e. a marker will be followed
+    /// by real frames.
+    var isListening: Bool { subscribedCount > 0 }
+
     struct Mark: Identifiable {
         let id = UUID()
         let date: Date
         let label: String
     }
 
-    /// Records a marker at the current moment, tagged with how many frames precede it.
+    /// Records a marker at the current moment.
     func mark(_ label: String) {
+        if !isListening {
+            append(.error, "Метка «\(label)» поставлена без подписки — кадров под ней не будет")
+        }
         marks.append(Mark(date: Date(), label: label))
         append(.info, "★ МЕТКА: \(label)")
     }
@@ -101,6 +112,8 @@ final class BLEManager: NSObject, ObservableObject {
     private var peripherals: [UUID: CBPeripheral] = [:]
     private var current: CBPeripheral?
     private var characteristicRefs: [String: CBCharacteristic] = [:]
+    /// UUIDs of characteristics confirmed as notifying.
+    private var subscribed: Set<String> = []
 
     override init() {
         super.init()
@@ -142,6 +155,8 @@ final class BLEManager: NSObject, ObservableObject {
         connectedID = device.id
         services.removeAll()
         characteristicRefs.removeAll()
+        subscribed.removeAll()
+        subscribedCount = 0
         batteryLevel = nil
         deviceInfo.removeAll()
         append(.info, "Подключение к \(device.name)…")
@@ -158,6 +173,8 @@ final class BLEManager: NSObject, ObservableObject {
         connectedID = nil
         services.removeAll()
         characteristicRefs.removeAll()
+        subscribed.removeAll()
+        subscribedCount = 0
     }
 
     // MARK: Reading
@@ -420,6 +437,16 @@ extension BLEManager: CBPeripheralDelegate {
             if characteristic.properties.contains(.read) {
                 peripheral.readValue(for: characteristic)
             }
+            // Subscribe automatically instead of waiting for a button.
+            //
+            // A capture was lost because the user placed every action marker while the
+            // app had not subscribed yet: the marks were recorded, the earbuds' answers
+            // never arrived, and the dump had eight labels over an empty journal. The
+            // app knows a notifying characteristic the moment it discovers it, so asking
+            // the user to also press "subscribe" is a trap. Subscribe here, always.
+            if characteristic.properties.contains(.notify) || characteristic.properties.contains(.indicate) {
+                peripheral.setNotifyValue(true, for: characteristic)
+            }
         }
     }
 
@@ -481,6 +508,15 @@ extension BLEManager: CBPeripheralDelegate {
             append(.error, "Подписка не удалась: \(error.localizedDescription)")
         } else {
             append(.info, "Подписка \(characteristic.isNotifying ? "включена" : "выключена"): \(characteristic.uuid.uuidString)")
+            // Track subscriptions by UUID: the callback is the only trustworthy source,
+            // since setNotifyValue can fail silently on some peripherals.
+            let uuid = characteristic.uuid.uuidString
+            if characteristic.isNotifying {
+                subscribed.insert(uuid)
+            } else {
+                subscribed.remove(uuid)
+            }
+            subscribedCount = subscribed.count
         }
     }
 }

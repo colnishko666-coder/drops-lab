@@ -45,6 +45,21 @@ struct ProtocolView: View {
         NavigationStack {
             List {
                 Section {
+                    // The one thing that silently ruins a capture: acting before the
+                    // subscription is live. Say it loudly, in colour, at the top.
+                    HStack(spacing: 8) {
+                        Image(systemName: ble.isListening ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                            .foregroundStyle(ble.isListening ? .green : .orange)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(ble.isListening ? "Слушаю наушники" : "Ещё не слушаю")
+                                .font(.subheadline.bold())
+                            Text(ble.isListening
+                                 ? "Каналов активно: \(ble.subscribedCount). Можно ставить метки."
+                                 : "Подключитесь и подождите пару секунд. Метки сейчас пройдут впустую.")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                     Text("Наушники говорят на двух протоколах сразу: JSON на EA85AA00 и protobuf на 14BFA8AF.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
