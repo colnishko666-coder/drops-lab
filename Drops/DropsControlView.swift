@@ -6,6 +6,7 @@ struct DropsControlView: View {
     @EnvironmentObject var ble: BLEManager
     @State private var pendingMode: DropsProtocol.NoiseMode?
     @State private var showDetails = false
+    @State private var lastResult: String?
 
     var body: some View {
         NavigationStack {
@@ -164,18 +165,45 @@ struct DropsControlView: View {
                         .font(.caption2)
                         .foregroundStyle(Theme.inkSoft)
                 }
+
+                if let lastResult {
+                    Text(lastResult)
+                        .font(.caption2)
+                        .foregroundStyle(Theme.inkSoft)
+                }
+
+                if !ble.allowWrite {
+                    Text("Переключение включится после тумблера «Управление» ниже.")
+                        .font(.caption2)
+                        .foregroundStyle(Theme.warn)
+                }
             }
         }
     }
 
+    /// Sends a noise-mode command and then says plainly whether it worked.
+    ///
+    /// The command is the noise frame the earbuds themselves send, with only the mode
+    /// changed, so the bytes match a real frame exactly. Whether they accept it as a
+    /// command is still being proven, which is why the result is reported rather than
+    /// assumed: the screen follows the device, not the tap.
     private func apply(_ mode: DropsProtocol.NoiseMode) {
         guard ble.allowWrite else { return }
         pendingMode = mode
+        lastResult = nil
+        let before = ble.noiseMode
         let candidate = DropsCommand.noiseCandidates(mode)[0]
         ble.writeValue(candidate.data, to: "14BFA8AF-F184-4487-BA10-C23450958A96")
-        // Clear the spinner after the earbuds have had time to answer.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
             if pendingMode == mode { pendingMode = nil }
+            if ble.noiseMode == mode {
+                lastResult = "Режим сменился на «\(mode.title)»"
+            } else if ble.noiseMode == before {
+                lastResult = "Наушники не ответили — режим остался прежним"
+            } else {
+                lastResult = "Режим сменился на «\(ble.noiseMode?.title ?? "?")»"
+            }
         }
     }
 

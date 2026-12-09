@@ -177,7 +177,7 @@ struct ProtocolView: View {
                 }
 
                 Section {
-                    Text("Команда уходит в 14BFA8AF-…-8A96. Формат проверен по кадрам наушников, но сама команда шумодава — гипотеза: я её ещё не видел в эфире.")
+                    Text("Команда уходит в 14BFA8AF-…-8A96. Её байты совпадают с настоящим кадром наушников — кроме номера режима. Принимают ли они её как команду, покажет только опыт.")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
 
@@ -213,7 +213,7 @@ struct ProtocolView: View {
                 } header: {
                     Text("Управление шумодавом")
                 } footer: {
-                    Text("Три варианта — это три гипотезы о форме команды. Включите запись, нажмите режим и смотрите на «Состояние наушников» выше: если режим сменился, вариант найден.")
+                    Text("Первый вариант «точная» — это кадр шумодава ровно в том виде, в каком его присылают сами наушники, с заменённым номером режима. Остальные три — более ранние догадки. Включите запись, нажмите режим и подождите шесть секунд: приложение само скажет, сменился ли режим.")
                 }
 
                 Section {
@@ -258,12 +258,29 @@ struct ProtocolView: View {
     }
 
     /// Sends one noise-mode candidate to the protobuf write characteristic.
+    ///
+    /// The earbuds are the judge, so this does not just fire and forget: it remembers the
+    /// mode before the write, waits for the device to answer, and reports whether the
+    /// mode actually changed. Without that, a wrong guess looks identical to a working
+    /// one, and the next hour is spent on a command that never worked.
     private func sendNoise(_ mode: DropsProtocol.NoiseMode) {
         let candidates = DropsCommand.noiseCandidates(mode)
         guard candidateIndex < candidates.count else { return }
         let candidate = candidates[candidateIndex]
+        let before = ble.noiseMode
         ble.writeValue(candidate.data, to: protoWriteUUID)
-        commandResult = "Отправлено «\(candidate.name)» для «\(mode.title)»: \(candidate.data.hexString)"
+        commandResult = "Отправлено «\(candidate.name)» для «\(mode.title)». Жду ответа наушников…"
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
+            let after = ble.noiseMode
+            if after == mode {
+                commandResult = "СРАБОТАЛО: «\(candidate.name)» переключил режим на «\(mode.title)». Этот вариант рабочий."
+            } else if after == before {
+                commandResult = "Не сработало: режим остался «\(after?.title ?? "неизвестен")». Пробуйте следующий вариант."
+            } else {
+                commandResult = "Режим сменился на «\(after?.title ?? "?")», но не на запрошенный. Проверьте, не нажали ли что-то в Алисе."
+            }
+        }
     }
 
     private func sendCommand() {

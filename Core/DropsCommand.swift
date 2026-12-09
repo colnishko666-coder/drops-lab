@@ -87,6 +87,38 @@ enum ProtoEncode {
 /// changes — the earbuds are the judge, not us.
 enum DropsCommand {
 
+    /// The noise-mode frame exactly as the earbuds themselves send it, mode substituted.
+    ///
+    /// This is the strongest candidate, and the reason is the byte layout. Every other
+    /// event on this channel wraps its content in `f4{f1{…}}` — buttons, case, pulse,
+    /// status. The noise frame does not: it starts at field 3 straight after the prefix:
+    ///
+    ///     00 1A 13 0A 04 08 02 10 01 12 0B 12 09 08 02 12 03 02 01 03 18 03
+    ///     │  └ f3 ┘ └─ f1{f1=2 f2=1} ─┘ └──── f2{f2{f1=2 f2=[02 01 03] f3=3}} ────┘
+    ///
+    /// Two things earlier attempts got wrong: they wrapped this in the `f4{f1}` envelope
+    /// that does not belong here, and they dropped the three opaque bytes `02 01 03` in
+    /// `f2`. Both are kept now, so the frame differs from a real one only in the mode.
+    ///
+    /// Whether the earbuds treat this as a command or as a report is still unproven —
+    /// it is what they *send*, not what Alice *writes*. But if the device echoes the
+    /// command it accepts, this is that command, byte for byte.
+    static func noiseModeExact(_ mode: DropsProtocol.NoiseMode) -> Data {
+        let inner = ProtoEncode.message([
+            ProtoEncode.int(1, mode.rawValue),
+            ProtoEncode.Field(number: 2, value: .bytes(Data([0x02, 0x01, 0x03]))),
+            ProtoEncode.int(3, 3)
+        ])
+        let body = ProtoEncode.message([
+            ProtoEncode.nested(1, [ProtoEncode.int(1, 2), ProtoEncode.int(2, 1)]),
+            ProtoEncode.nested(2, [ProtoEncode.nested(2, inner)])
+        ])
+        // Deliberately no `frame()`: this event is not wrapped in f4{f1}.
+        return Data([0x00]) + ProtoEncode.message([
+            ProtoEncode.Field(number: 3, value: .bytes(body))
+        ])
+    }
+
     /// Just the mode, wrapped the same way as the report but without its decoration.
     static func noiseModeMinimal(_ mode: DropsProtocol.NoiseMode) -> Data {
         let body = ProtoEncode.message([
@@ -131,6 +163,7 @@ enum DropsCommand {
     /// All three candidates, so the user can try them in order.
     static func noiseCandidates(_ mode: DropsProtocol.NoiseMode) -> [(name: String, data: Data)] {
         [
+            ("точная", noiseModeExact(mode)),
             ("minimal", noiseModeMinimal(mode)),
             ("echo", noiseModeEcho(mode)),
             ("as state", noiseModeAsState(mode)),
