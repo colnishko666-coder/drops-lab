@@ -118,25 +118,18 @@ struct DropsControlView: View {
                     .foregroundStyle(Theme.inkSoft)
 
                 HStack(spacing: 12) {
-                    ChargeRing(title: "Левый",
-                               percent: charge(for: "левый"),
+                    ChargeRing(title: "Наушники",
+                               percent: ble.battery[0],
                                icon: "earbuds")
-                    ChargeRing(title: "Правый",
-                               percent: charge(for: "правый"),
-                               icon: "earbuds")
-                    ChargeRing(title: "Кейс",
-                               percent: charge(for: "кейс"),
-                               icon: "case")
+                }
+
+                if ble.battery[0] == nil {
+                    Text("Заряд придёт, как только наушники пришлют его после подключения.")
+                        .font(.caption2)
+                        .foregroundStyle(Theme.inkSoft)
                 }
             }
         }
-    }
-
-    private func charge(for role: String) -> Int? {
-        // The full status frame carries one charge number, which the earbuds refresh
-        // as it drains; per-unit values are not in that frame yet.
-        if role == "кейс" { return nil }
-        return ble.battery[0]
     }
 
     // MARK: Noise control
@@ -149,7 +142,7 @@ struct DropsControlView: View {
                         .font(.system(size: 15, weight: .semibold, design: .rounded))
                         .foregroundStyle(Theme.inkSoft)
                     Spacer()
-                    if let mode = ble.deviceStatus?.noise {
+                    if let mode = ble.noiseMode {
                         Text(mode.title)
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(Theme.accent)
@@ -159,15 +152,15 @@ struct DropsControlView: View {
                 VStack(spacing: 8) {
                     ForEach(DropsProtocol.NoiseMode.allCases, id: \.self) { mode in
                         NoiseRow(mode: mode,
-                                 selected: ble.deviceStatus?.noise == mode,
+                                 selected: ble.noiseMode == mode,
                                  pending: pendingMode == mode) {
                             apply(mode)
                         }
                     }
                 }
 
-                if ble.deviceStatus?.noise == nil {
-                    Text("Режим появится, когда наушники пришлют статус. Обычно это происходит после первого действия.")
+                if ble.noiseMode == nil {
+                    Text("Режим придёт, как только наушники его пришлют — обычно сразу после подключения.")
                         .font(.caption2)
                         .foregroundStyle(Theme.inkSoft)
                 }

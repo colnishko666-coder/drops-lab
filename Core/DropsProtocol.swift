@@ -173,12 +173,23 @@ enum DropsProtocol {
             return .deviceStatus(decodeStatus(snapshot))
         }
 
-        // f1{f1 f2 f3 f7} — a small repeating frame. `f2` counts down over minutes, so it
-        // is a charge reading; the other fields stay fixed and are not named.
+        // f2{f1=N} — the *short* form of the same field, and the one the earbuds send
+        // on connect and after every mode change. Without this branch the app stayed
+        // blank on connect: the live noise mode arrives here, not in the full snapshot.
+        if let short = nested(body, 2), let mode = int(short, 1),
+           nested(short, 1) == nil, let m = NoiseMode(rawValue: mode) {
+            return .noiseModeChanged(m)
+        }
+
+        // f1{f1=100 f2=61 f3=80 f7=80} — the charge frame, sent right after connecting
+        // and then as the level drains (61 → 60 → 59 → 58 in one capture).
+        //
+        // The old code guarded this with "body must not contain a nested field 1", which
+        // was exactly this frame, so the battery never decoded at all and every screen
+        // showed an empty charge. The full-status frame cannot be confused with it: that
+        // one is wrapped in f2, so its top-level field 1 is absent.
         if let batteryFrame = nested(body, 1), let percent = int(batteryFrame, 2) {
-            if !body.contains(where: { $0.number == 1 && isNested($0) }) {
-                return .battery(percent: percent)
-            }
+            return .battery(percent: percent)
         }
 
         // f10{f1=N} — a periodic pulse. N changes over a session, meaning unknown.
@@ -256,10 +267,5 @@ enum DropsProtocol {
             if case .text(let value) = field.value { return value }
         }
         return nil
-    }
-
-    private static func isNested(_ field: ProtoDecode.Field) -> Bool {
-        if case .nested = field.value { return true }
-        return false
     }
 }

@@ -68,13 +68,13 @@ struct ProtocolView: View {
                 }
 
                 Section {
+                    if let noise = ble.noiseMode {
+                        LabeledContent("Шумодав", value: noise.title)
+                    }
+                    if let charge = ble.battery[0] {
+                        LabeledContent("Заряд", value: "\(charge)%")
+                    }
                     if let status = ble.deviceStatus {
-                        if let noise = status.noise {
-                            LabeledContent("Шумодав", value: noise.title)
-                        }
-                        if let charge = ble.battery[0] {
-                            LabeledContent("Заряд", value: "\(charge)%")
-                        }
                         ForEach(status.units, id: \.serial) { unit in
                             LabeledContent(unit.role.capitalized,
                                            value: "\(unit.serial) · fw \(unit.firmware)")
@@ -188,7 +188,7 @@ struct ProtocolView: View {
                             HStack {
                                 Text(mode.title)
                                 Spacer()
-                                if ble.deviceStatus?.noise == mode {
+                                if ble.noiseMode == mode {
                                     Image(systemName: "checkmark")
                                         .foregroundStyle(.green)
                                 }

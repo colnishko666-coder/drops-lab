@@ -53,6 +53,14 @@ final class BLEManager: NSObject, ObservableObject {
 
     /// Latest full status snapshot, decoded from the protobuf channel.
     @Published private(set) var deviceStatus: DropsProtocol.DeviceStatus?
+    /// Noise mode from the short `f2{f1=N}` frame.
+    ///
+    /// The earbuds send this one immediately on connect, while the full snapshot with
+    /// serials and firmware can be minutes away. Keeping it separate is why the screen
+    /// can show the live mode at once instead of waiting for the next user action.
+    @Published private(set) var liveNoise: DropsProtocol.NoiseMode?
+    /// Current noise mode from whichever channel reported most recently.
+    var noiseMode: DropsProtocol.NoiseMode? { liveNoise ?? deviceStatus?.noise }
     /// Most recent per-earbud charge reading, keyed by side.
     @Published private(set) var battery: [Int: Int] = [:]
 
@@ -119,6 +127,8 @@ final class BLEManager: NSObject, ObservableObject {
     private var characteristicRefs: [String: CBCharacteristic] = [:]
     /// UUIDs of characteristics confirmed as notifying.
     private var subscribed: Set<String> = []
+    /// Pending post-connect read pass, so several discoveries schedule only one.
+    private var stateRefreshWorkItem: DispatchWorkItem?
 
     override init() {
         super.init()
@@ -163,6 +173,7 @@ final class BLEManager: NSObject, ObservableObject {
         subscribed.removeAll()
         subscribedCount = 0
         deviceStatus = nil
+        liveNoise = nil
         battery.removeAll()
         batteryLevel = nil
         deviceInfo.removeAll()
@@ -171,6 +182,8 @@ final class BLEManager: NSObject, ObservableObject {
     }
 
     func disconnect() {
+        stateRefreshWorkItem?.cancel()
+        stateRefreshWorkItem = nil
         if let current {
             central.cancelPeripheralConnection(current)
             append(.info, "Отключение от \(current.name ?? "устройства")")
@@ -183,6 +196,7 @@ final class BLEManager: NSObject, ObservableObject {
         subscribed.removeAll()
         subscribedCount = 0
         deviceStatus = nil
+        liveNoise = nil
         battery.removeAll()
     }
 
@@ -257,7 +271,14 @@ final class BLEManager: NSObject, ObservableObject {
         // Fold recognised protobuf events into the live device state.
         if case let .proto = frame.kind, let decoded = ProtoDecode.dropsFrame(data) {
             switch DropsProtocol.event(decoded) {
-            case .deviceStatus(let status): deviceStatus = status
+            case .deviceStatus(let status):
+                deviceStatus = status
+                if let mode = status.noise { liveNoise = mode }
+                // The snapshot repeats the charge in f1.f2 (61, then 60, 59, 58 as it
+                // drains). Using it as a fallback means the number still appears if the
+                // short charge frame is missed because the subscription came late.
+                if let percent = status.batteryField2 { battery[0] = percent }
+            case .noiseModeChanged(let mode): liveNoise = mode
             case .battery(let percent): battery[0] = percent
             default: break
             }
@@ -466,6 +487,27 @@ extension BLEManager: CBPeripheralDelegate {
                 peripheral.setNotifyValue(true, for: characteristic)
             }
         }
+
+        // Nudge the device once the tree is walked.
+        //
+        // The earbuds push their charge and noise mode a few seconds after connecting,
+        // but only to a subscriber that is already in place. If the phone was slow to
+        // discover services, those one-off pushes can land before the subscription and
+        // are then lost for the rest of the session — which looks like "connected, but
+        // nothing shows". A read pass afterwards is harmless and often shakes the state
+        // loose again.
+        scheduleStateRefresh()
+    }
+
+    /// One deferred read pass per connection, not per characteristic.
+    private func scheduleStateRefresh() {
+        stateRefreshWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, let current = self.current, current.state == .connected else { return }
+            self.readAll()
+        }
+        stateRefreshWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: work)
     }
 
     func peripheral(_ peripheral: CBPeripheral,

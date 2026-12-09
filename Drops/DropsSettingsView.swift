@@ -59,7 +59,7 @@ struct DropsSettingsView: View {
                             .font(.subheadline)
                             .foregroundStyle(Theme.ink)
                         Spacer()
-                        Text(ble.deviceStatus?.noise?.title ?? "—")
+                        Text(ble.noiseMode?.title ?? "—")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(Theme.accent)
                     }
