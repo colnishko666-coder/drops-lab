@@ -51,6 +51,11 @@ final class BLEManager: NSObject, ObservableObject {
     /// The value is what the user saw in Alice → Дропс → шестерёнка → «Обновление ПО».
     @Published var firmwareVersion: String? = "1.44.1"
 
+    /// Latest full status snapshot, decoded from the protobuf channel.
+    @Published private(set) var deviceStatus: DropsProtocol.DeviceStatus?
+    /// Most recent per-earbud charge reading, keyed by side.
+    @Published private(set) var battery: [Int: Int] = [:]
+
     /// User-placed markers interleaved with the frame journal.
     ///
     /// Without these, a dump is a list of events with no idea what caused them: the
@@ -157,6 +162,8 @@ final class BLEManager: NSObject, ObservableObject {
         characteristicRefs.removeAll()
         subscribed.removeAll()
         subscribedCount = 0
+        deviceStatus = nil
+        battery.removeAll()
         batteryLevel = nil
         deviceInfo.removeAll()
         append(.info, "Подключение к \(device.name)…")
@@ -175,6 +182,8 @@ final class BLEManager: NSObject, ObservableObject {
         characteristicRefs.removeAll()
         subscribed.removeAll()
         subscribedCount = 0
+        deviceStatus = nil
+        battery.removeAll()
     }
 
     // MARK: Reading
@@ -233,9 +242,9 @@ final class BLEManager: NSObject, ObservableObject {
                           raw: data.hexString, kind: .json)
         } else if let decoded = ProtoDecode.dropsFrame(data) {
             let body = ProtoDecode.body(decoded)
+            let event = DropsProtocol.event(decoded)
             frame = Frame(date: Date(), characteristic: uuid,
-                          summary: "prefix=0x" + String(format: "%02X", decoded.prefix)
-                            + " " + ProtoDecode.compact(body),
+                          summary: "\(event) | " + ProtoDecode.compact(body),
                           raw: data.hexString, kind: .proto)
         } else {
             frame = Frame(date: Date(), characteristic: uuid, summary: data.hexString,
@@ -244,6 +253,15 @@ final class BLEManager: NSObject, ObservableObject {
         frames.append(frame)
         if frames.count > 800 { frames.removeFirst(frames.count - 800) }
         append(.info, "\(frame.kind.rawValue): \(frame.summary)")
+
+        // Fold recognised protobuf events into the live device state.
+        if case let .proto = frame.kind, let decoded = ProtoDecode.dropsFrame(data) {
+            switch DropsProtocol.event(decoded) {
+            case .deviceStatus(let status): deviceStatus = status
+            case .battery(let percent): battery[0] = percent
+            default: break
+            }
+        }
     }
 
     private func append(_ direction: LogLine.Direction, _ text: String) {

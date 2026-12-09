@@ -66,6 +66,30 @@ struct ProtocolView: View {
                 }
 
                 Section {
+                    if let status = ble.deviceStatus {
+                        if let noise = status.noise {
+                            LabeledContent("Шумодав", value: noise.title)
+                        }
+                        if let charge = ble.battery[0] {
+                            LabeledContent("Заряд", value: "\(charge)%")
+                        }
+                        ForEach(status.units, id: \.serial) { unit in
+                            LabeledContent(unit.role.capitalized,
+                                           value: "\(unit.serial) · fw \(unit.firmware)")
+                        }
+                        if let phone = status.phoneName {
+                            LabeledContent("Телефон", value: phone)
+                        }
+                    } else {
+                        Text("Статус появится, как только наушники его пришлют.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                } header: {
+                    Text("Состояние наушников")
+                }
+
+                Section {
                     Text("Нажмите метку прямо перед действием, потом сделайте его. Всё, что придёт после — ответ на это действие.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
