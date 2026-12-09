@@ -50,7 +50,7 @@ struct WakeView: View {
                     Toggle("Возобновлять после срабатывания", isOn: $wake.autoResume)
 
                     Button {
-                        AliceLauncher.openAlice()
+                        _ = AliceLauncher.openAlice()
                     } label: {
                         Label("Открыть Алису", systemImage: "sparkles")
                             .frame(maxWidth: .infinity)
@@ -64,11 +64,19 @@ struct WakeView: View {
                         }
                         Text("Что происходит при срабатывании")
                             .font(.footnote.bold())
-                        Text("Открывается Алиса AI. Дальше — либо тап по микрофону, либо авто-диктовка, если приватный хак сработал на вашей версии iOS.")
+                        Text("Открывается Алиса AI. Дальше — тап по микрофону и говорите.")
                             .font(.footnote)
                         Text("Постоянное распознавание речи расходует батарею — это нормально для такого режима.")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
+                    }
+                }
+
+                Section("Журнал слушателя") {
+                    NavigationLink {
+                        WakeLogView()
+                    } label: {
+                        Label("Открыть журнал", systemImage: "doc.text.magnifyingglass")
                     }
                 }
 

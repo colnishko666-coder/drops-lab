@@ -3,12 +3,10 @@ import UIKit
 
 /// Hands control to the Alice app once the wake phrase is heard.
 ///
-/// Two levels of "opening Alice":
-/// 1. `openAlice()` — a plain URL scheme. No keyboard, no dictation; Alice opens and
-///    the user taps the mic. Works with the schemes listed in LSApplicationQueriesSchemes.
-/// 2. `speakToAlice()` — activates a private dictation session, so the text field
-///    Alice focuses next is filled from the microphone without a tap. This is the
-///    "just say Валера and talk" feel. See `PrivateDictation` for why it is fragile.
+/// Deliberately plain: a URL scheme and nothing else. An earlier version also tried
+/// to start the system dictation session through UIKit's private `UIDictationController`;
+/// that call throws an Objective-C exception on iOS 18, which Swift cannot catch, so it
+/// killed both apps the instant the wake word fired. Removed for good.
 enum AliceLauncher {
 
     /// Schemes worth trying, most likely first.
@@ -23,14 +21,12 @@ enum AliceLauncher {
         return nil
     }
 
-    static func openAlice() {
-        guard let url = installedScheme() else { return }
+    /// Opens Alice on the main thread. Returns false when no scheme is installed,
+    /// so the caller can tell the user instead of failing silently.
+    @discardableResult
+    static func openAlice() -> Bool {
+        guard let url = installedScheme() else { return false }
         UIApplication.shared.open(url, options: [:], completionHandler: nil)
-    }
-
-    /// Opens Alice and starts a dictation session right away.
-    static func speakToAlice() {
-        PrivateDictation.shared.activate()
-        openAlice()
+        return true
     }
 }

@@ -4,6 +4,7 @@ import SwiftUI
 /// speech so the user can tell it is working before anything is said.
 struct DropsVoiceView: View {
     @EnvironmentObject var wake: WakeWordListener
+    @State private var showLog = false
 
     var body: some View {
         NavigationStack {
@@ -14,6 +15,7 @@ struct DropsVoiceView: View {
                     VStack(spacing: 16) {
                         micCard
                         statusCard
+                        logCard
                         explainCard
                     }
                     .padding(Theme.pagePadding)
@@ -111,6 +113,28 @@ struct DropsVoiceView: View {
                         .foregroundStyle(Theme.bad)
                 }
             }
+        }
+    }
+
+    private var logCard: some View {
+        Card {
+            VStack(alignment: .leading, spacing: 10) {
+                SectionTitle("ЖУРНАЛ")
+                Text("Если слушатель поведёт себя странно, здесь видно, на каком шаге он остановился.")
+                    .font(.caption2)
+                    .foregroundStyle(Theme.inkSoft)
+                Button {
+                    showLog = true
+                } label: {
+                    Label("Открыть журнал", systemImage: "doc.text.magnifyingglass")
+                        .font(.system(size: 14, weight: .semibold))
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(Theme.accent)
+            }
+        }
+        .sheet(isPresented: $showLog) {
+            NavigationStack { DropsWakeLogView() }
         }
     }
 

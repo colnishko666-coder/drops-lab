@@ -18,11 +18,11 @@ struct DropsApp: App {
                 .onAppear {
                     // Wired here so the hand-off works even if the voice tab was never
                     // opened: the listener must fire from wherever the app happens to be.
+                    // Plain URL open only — the private-dictation call that used to be
+                    // here crashed the app on iOS 18.
                     wake.onWake = {
-                        if PrivateDictation.shared.isAvailable {
-                            AliceLauncher.speakToAlice()
-                        } else {
-                            AliceLauncher.openAlice()
+                        if !AliceLauncher.openAlice() {
+                            wake.status = "Алиса не найдена — проверьте, что приложение установлено"
                         }
                     }
                 }

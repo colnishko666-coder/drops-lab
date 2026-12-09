@@ -9,11 +9,11 @@ import Combine
 /// inside the earbuds. Renaming it needs a firmware change. Until that is possible,
 /// this is the workaround: the phone listens instead.
 ///
-/// It is deliberately honest about its limits:
-/// - Uses `SFSpeechRecognizer` with `requiresOnDeviceRecognition = true`, so audio
-///   does not leave the phone. On-device recognition is not available in every
-///   locale, and the code reports that instead of silently uploading.
-/// - Battery cost is real: continuous recognition keeps the mic open. The UI says so.
+/// Crash history, kept because it is easy to reintroduce: an earlier build called
+/// UIKit's private dictation controller on trigger, which throws an uncatchable
+/// Objective-C exception on iOS 18 and killed the app. It also published state from
+/// the recogniser's background thread. Both are fixed — every state change now hops
+/// to the main queue, and `WakeLog` records each step so a future crash is locatable.
 final class WakeWordListener: NSObject, ObservableObject {
 
     @Published var wakePhrase: String = "Валера" {
@@ -26,7 +26,7 @@ final class WakeWordListener: NSObject, ObservableObject {
     @Published var onDeviceAvailable = false
     @Published var errorText: String?
 
-    /// Called when the wake phrase is recognised.
+    /// Called on the main thread when the wake phrase is recognised.
     var onWake: (() -> Void)?
 
     /// Resume listening automatically after handing off to Alice.
@@ -52,6 +52,7 @@ final class WakeWordListener: NSObject, ObservableObject {
         }
         recognizer = SFSpeechRecognizer(locale: Locale(identifier: "ru-RU"))
         onDeviceAvailable = recognizer?.supportsOnDeviceRecognition ?? false
+        WakeLog.write("WakeWordListener init, onDevice=\(onDeviceAvailable)")
     }
 
     // MARK: Permissions
@@ -60,6 +61,7 @@ final class WakeWordListener: NSObject, ObservableObject {
         SFSpeechRecognizer.requestAuthorization { speechStatus in
             DispatchQueue.main.async {
                 guard speechStatus == .authorized else {
+                    WakeLog.write("speech not authorized: \(speechStatus.rawValue)")
                     self.status = "Нет доступа к распознаванию речи"
                     self.errorText = "Разрешите распознавание речи в Настройках."
                     completion(false)
@@ -67,6 +69,7 @@ final class WakeWordListener: NSObject, ObservableObject {
                 }
                 AVAudioApplication.requestRecordPermission { granted in
                     DispatchQueue.main.async {
+                        WakeLog.write("mic granted=\(granted)")
                         if !granted {
                             self.status = "Нет доступа к микрофону"
                             self.errorText = "Разрешите микрофон в Настройках."
@@ -81,19 +84,20 @@ final class WakeWordListener: NSObject, ObservableObject {
     // MARK: Control
 
     func start() {
+        assert(Thread.isMainThread)
         guard !isListening else { return }
         errorText = nil
         userStopped = false
+        WakeLog.write("start()")
 
         requestPermissions { granted in
             guard granted else { return }
             do {
                 try self.beginSession()
                 self.isListening = true
-                self.status = self.onDeviceAvailable
-                    ? "Слушаю на устройстве: «\(self.wakePhrase)»"
-                    : "Слушаю (через сервер Apple): «\(self.wakePhrase)»"
+                self.status = self.listeningStatus
             } catch {
+                WakeLog.write("beginSession failed: \(error.localizedDescription)")
                 self.errorText = error.localizedDescription
                 self.status = "Не удалось запустить микрофон"
             }
@@ -101,10 +105,19 @@ final class WakeWordListener: NSObject, ObservableObject {
     }
 
     func stop() {
+        assert(Thread.isMainThread)
+        WakeLog.write("stop()")
         userStopped = true
         teardownAudio()
+        deactivateSession()
         isListening = false
         status = "Остановлено"
+    }
+
+    private var listeningStatus: String {
+        onDeviceAvailable
+            ? "Слушаю на устройстве: «\(wakePhrase)»"
+            : "Слушаю (через сервер Apple): «\(wakePhrase)»"
     }
 
     /// Frees the microphone without touching `isListening`.
@@ -127,9 +140,16 @@ final class WakeWordListener: NSObject, ObservableObject {
         task = nil
     }
 
+    /// Gives the audio session back, so music returns to full quality after a stop.
+    private func deactivateSession() {
+        try? AVAudioSession.sharedInstance().setActive(false,
+                                                       options: .notifyOthersOnDeactivation)
+    }
+
     // MARK: Session
 
     private func beginSession() throws {
+        assert(Thread.isMainThread)
         teardownAudio()
 
         guard let recognizer, recognizer.isAvailable else {
@@ -167,24 +187,29 @@ final class WakeWordListener: NSObject, ObservableObject {
         try audioEngine.start()
 
         task = recognizer.recognitionTask(with: request) { [weak self] result, error in
-            guard let self else { return }
+            // The recogniser calls back on its own queue: never touch state here.
+            DispatchQueue.main.async {
+                guard let self else { return }
 
-            // After a hand-off or a manual stop, a late callback must not restart
-            // anything: the session is already gone on purpose.
-            guard self.isListening, !self.userStopped else { return }
+                // After a hand-off or a manual stop, a late callback must not restart
+                // anything: the session is already gone on purpose.
+                guard self.isListening, !self.userStopped else { return }
 
-            if let result {
-                let text = result.bestTranscription.formattedString
-                self.lastHeard = text
-                if self.matches(text) {
-                    self.trigger()
-                    return
+                if let result {
+                    let text = result.bestTranscription.formattedString
+                    if text != self.lastHeard {
+                        self.lastHeard = text
+                    }
+                    if self.matches(text) {
+                        self.trigger()
+                        return
+                    }
                 }
-            }
 
-            if error != nil || result?.isFinal == true {
-                // Recognition tasks are short-lived; restart to keep listening.
-                self.scheduleRestart()
+                if error != nil || result?.isFinal == true {
+                    // Recognition tasks are short-lived; restart to keep listening.
+                    self.scheduleRestart()
+                }
             }
         }
     }
@@ -196,6 +221,7 @@ final class WakeWordListener: NSObject, ObservableObject {
             do {
                 try self.beginSession()
             } catch {
+                WakeLog.write("restart failed: \(error.localizedDescription)")
                 self.errorText = error.localizedDescription
                 self.status = "Слушатель остановился"
                 self.isListening = false
@@ -224,14 +250,22 @@ final class WakeWordListener: NSObject, ObservableObject {
     }
 
     private func trigger() {
+        assert(Thread.isMainThread)
+        WakeLog.write("trigger() phrase=\(wakePhrase)")
         lastTrigger = Date()
         status = "Услышал «\(wakePhrase)»"
+
+        // Held for a moment so a repeated partial result cannot fire twice in a row.
+        guard !triggeredRecently else { return }
+        cooldownUntil = Date().addingTimeInterval(4)
 
         // Free the mic for Alice, but keep `isListening` true: this is a hand-off,
         // not a stop. Using `stop()` here would set `userStopped` and block the resume.
         teardownAudio()
 
+        WakeLog.write("calling onWake")
         onWake?()
+        WakeLog.write("onWake returned")
 
         guard autoResume, !userStopped else {
             isListening = false
@@ -239,11 +273,20 @@ final class WakeWordListener: NSObject, ObservableObject {
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
             guard let self, !self.userStopped else { return }
-            try? self.beginSession()
-            self.isListening = true
-            self.status = self.onDeviceAvailable
-                ? "Слушаю на устройстве: «\(self.wakePhrase)»"
-                : "Слушаю (через сервер Apple): «\(self.wakePhrase)»"
+            do {
+                try self.beginSession()
+                self.isListening = true
+                self.status = self.listeningStatus
+                WakeLog.write("resumed")
+            } catch {
+                WakeLog.write("resume failed: \(error.localizedDescription)")
+                self.errorText = error.localizedDescription
+                self.status = "Слушатель остановился"
+                self.isListening = false
+            }
         }
     }
+
+    private var cooldownUntil = Date.distantPast
+    private var triggeredRecently: Bool { Date() < cooldownUntil }
 }

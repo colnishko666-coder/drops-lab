@@ -60,8 +60,8 @@ DropsLab/
   GATTNames.swift          словарь UUID Bluetooth SIG
   FirmwareUpdater.swift    OTA-заготовка и парсер дампа
   WakeWordListener.swift   слушатель кодового слова
-  AliceLauncher.swift      запуск Алисы
-  PrivateDictation.swift   авто-диктовка (приватный API)
+  AliceLauncher.swift      запуск Алисы по URL-схеме
+  WakeLog.swift            журнал слушателя (для разбора вылетов)
   ScannerView.swift        UI наушников
   WakeView.swift           UI кодового слова
   FirmwareView.swift       UI прошивки
