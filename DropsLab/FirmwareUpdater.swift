@@ -139,11 +139,12 @@ final class FirmwareUpdater: ObservableObject {
     /// Loads a dump produced by `BLEManager.exportDump()` and tries to locate OTA.
     func loadDump(_ text: String) {
         descriptor = OTADescriptor.from(dump: text)
-        if descriptor.isComplete {
-            phase = "Протокол распознан — можно проверять на реальном файле"
-        } else {
-            phase = "В дампе не нашлось OTA-сервиса"
-        }
+        // The heuristic will always "find" a control/data pair in a vendor service,
+        // because every Drops service looks like that. So the message must not claim
+        // success: recognising a shape is not recognising a flash protocol.
+        phase = descriptor.isComplete
+            ? "Похожие характеристики есть, но это команды, а не загрузчик. Прошивка по BLE не идёт."
+            : "OTA-сервиса в дампе нет"
     }
 
     func start(image: Data?) throws {
