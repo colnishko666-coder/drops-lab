@@ -303,9 +303,8 @@ struct NoiseRow: View {
             .padding(.horizontal, 14)
             .frame(height: 48)
             .background(
-                Group {
-                    if selected { Theme.accentGradient } else { Color.black.opacity(0.04) }
-                },
+                AnyShapeStyle(selected ? AnyShapeStyle(Theme.accentGradient)
+                                       : AnyShapeStyle(Color.black.opacity(0.04))),
                 in: RoundedRectangle(cornerRadius: Theme.innerRadius, style: .continuous)
             )
         }

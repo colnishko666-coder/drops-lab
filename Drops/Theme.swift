@@ -135,14 +135,11 @@ struct PrimaryButton: View {
             .frame(maxWidth: .infinity)
             .frame(height: 54)
             .foregroundStyle(.white)
+            // `background(_:in:)` needs one concrete ShapeStyle, so the conditional
+            // resolves to AnyShapeStyle first rather than a Group of two view types.
             .background(
-                Group {
-                    if enabled {
-                        Theme.accentGradient
-                    } else {
-                        Color.gray.opacity(0.35)
-                    }
-                },
+                AnyShapeStyle(enabled ? AnyShapeStyle(Theme.accentGradient)
+                                      : AnyShapeStyle(Color.gray.opacity(0.35))),
                 in: RoundedRectangle(cornerRadius: 18, style: .continuous)
             )
             .shadow(color: enabled ? Theme.accent.opacity(0.35) : .clear,
