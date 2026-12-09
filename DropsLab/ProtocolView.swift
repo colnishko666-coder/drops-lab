@@ -22,6 +22,17 @@ struct ProtocolView: View {
         case proto = "PB"
     }
 
+    /// Markers the user taps before acting. Ordered by how often they are needed.
+    private var markerGroups: [(title: String, items: [String])] {
+        [
+            ("Шумодав", ["Активно", "Прозрачно", "Адаптивно", "Выключить"]),
+            ("Наушники", ["Надел левый", "Снял левый", "Надел правый", "Снял правый",
+                          "В кейс", "Из кейса"]),
+            ("Кнопки", ["Кнопка левый", "Кнопка правый", "Играет", "Пауза"]),
+            ("Алиса", ["Позвал Алису", "Голосовая команда", "Звонок"]),
+        ]
+    }
+
     private var visibleFrames: [BLEManager.Frame] {
         switch filter {
         case .all: return ble.frames
@@ -37,6 +48,45 @@ struct ProtocolView: View {
                     Text("Наушники говорят на двух протоколах сразу: JSON на EA85AA00 и protobuf на 14BFA8AF.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
+                }
+
+                Section {
+                    Text("Нажмите метку прямо перед действием, потом сделайте его. Всё, что придёт после — ответ на это действие.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+
+                    ForEach(markerGroups, id: \.title) { group in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(group.title)
+                                .font(.caption2.bold())
+                                .foregroundStyle(.secondary)
+                            // Wrapping button cloud: markers are tapped often, so they
+                            // need to be reachable in one thumb press, not in a menu.
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 6)],
+                                      alignment: .leading, spacing: 6) {
+                                ForEach(group.items, id: \.self) { item in
+                                    Button(item) {
+                                        ble.mark("\(group.title): \(item)")
+                                    }
+                                    .font(.caption)
+                                    .buttonStyle(.bordered)
+                                    .buttonBorderShape(.capsule)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.7)
+                                }
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+
+                    HStack {
+                        LabeledContent("Меток", value: "\(ble.marks.count)")
+                        Button("Сбросить", role: .destructive) { ble.clearMarks() }
+                            .disabled(ble.marks.isEmpty)
+                    }
+                    .font(.caption)
+                } header: {
+                    Text("Метки действий")
                 }
 
                 Section("Журнал кадров") {

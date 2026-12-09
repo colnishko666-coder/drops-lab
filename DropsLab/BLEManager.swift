@@ -51,6 +51,31 @@ final class BLEManager: NSObject, ObservableObject {
     /// The value is what the user saw in Alice → Дропс → шестерёнка → «Обновление ПО».
     @Published var firmwareVersion: String? = "1.44.1"
 
+    /// User-placed markers interleaved with the frame journal.
+    ///
+    /// Without these, a dump is a list of events with no idea what caused them: the
+    /// frames arrive, but nobody knows which arrived because the user switched ANC and
+    /// which because they took an earbud out. A marker is a timestamped note saying
+    /// "from here on, everything that follows is a result of this action". That turns
+    /// guesswork about protobuf field numbers into a real correlation.
+    @Published private(set) var marks: [Mark] = []
+
+    struct Mark: Identifiable {
+        let id = UUID()
+        let date: Date
+        let label: String
+    }
+
+    /// Records a marker at the current moment, tagged with how many frames precede it.
+    func mark(_ label: String) {
+        marks.append(Mark(date: Date(), label: label))
+        append(.info, "★ МЕТКА: \(label)")
+    }
+
+    func clearMarks() {
+        marks.removeAll()
+    }
+
     /// Manual write gate. Off by default, on purpose.
     @Published var allowWrite = false
     /// Second gate, only for characteristics that look like OTA endpoints.
@@ -234,16 +259,41 @@ final class BLEManager: NSObject, ObservableObject {
             out += "\n"
         }
 
-        out += "\n# decoded frames\n"
-        for frame in frames {
-            out += "[\(frame.kind.rawValue)] [\(frame.characteristic)] \(frame.summary)\n"
-        }
+        out += "\n# timeline (marks and frames in one stream, oldest first)\n"
+        out += timelineText()
 
         out += "\n# log\n"
         for line in log {
             out += "\(line.direction.rawValue) \(line.text)\n"
         }
         return out
+    }
+
+    /// Merges marks and frames into one chronological stream.
+    ///
+    /// This is the part that makes a dump analysable: a marker says what the user did,
+    /// and every frame under it is what the earbuds answered. Reading the two lists
+    /// separately would leave the pairing to guesswork.
+    private func timelineText() -> String {
+        struct Entry {
+            let date: Date
+            let text: String
+        }
+        var entries: [Entry] = []
+        for frame in frames {
+            entries.append(Entry(date: frame.date,
+                                 text: "  [\(frame.kind.rawValue)] \(frame.summary)"))
+        }
+        for mark in marks {
+            entries.append(Entry(date: mark.date, text: "★ МЕТКА: \(mark.label)"))
+        }
+        entries.sort { $0.date < $1.date }
+
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm:ss.SSS"
+        return entries
+            .map { "\(formatter.string(from: $0.date)) \($0.text)" }
+            .joined(separator: "\n")
     }
 
     func clearLog() {
