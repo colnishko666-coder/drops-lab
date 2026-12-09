@@ -9,17 +9,56 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.9"
-    MARKETING_VERSION: "0.1.0"
-    CURRENT_PROJECT_VERSION: "1"
+    MARKETING_VERSION: "0.2.0"
+    CURRENT_PROJECT_VERSION: "2"
     ENABLE_USER_SCRIPT_SANDBOXING: "NO"
     DEVELOPMENT_TEAM: ""
 
 targets:
+
+  # The friendly app: what a person actually uses to control the earbuds.
+  Drops:
+    type: application
+    platform: iOS
+    sources:
+      - path: Core
+      - path: Drops
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ru.dropslab.drops
+        PRODUCT_NAME: Drops
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGN_STYLE: Automatic
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    info:
+      path: Generated/Info-Drops.plist
+      properties:
+        CFBundleDisplayName: Дропс
+        CFBundleShortVersionString: "0.2.0"
+        CFBundleVersion: "2"
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        UIRequiredDeviceCapabilities:
+          - bluetooth-le
+        NSBluetoothAlwaysUsageDescription: "Bluetooth нужен, чтобы подключаться к наушникам и управлять ими."
+        NSMicrophoneUsageDescription: "Микрофон нужен, чтобы слушать кодовое слово «Валера»."
+        NSSpeechRecognitionUsageDescription: "Распознавание речи нужно, чтобы услышать кодовое слово на устройстве."
+        UIBackgroundModes:
+          - audio
+        LSApplicationQueriesSchemes:
+          - yandexalice
+          - alice
+
+  # The protocol lab: dumps, raw frames, firmware research.
   DropsLab:
     type: application
     platform: iOS
     sources:
-      - path: DropsLab
+      - path: Core
+      - path: Lab
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: ru.dropslab.app
@@ -28,11 +67,11 @@ targets:
         CODE_SIGN_STYLE: Automatic
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     info:
-      path: Generated/Info.plist
+      path: Generated/Info-Lab.plist
       properties:
         CFBundleDisplayName: Drops Lab
-        CFBundleShortVersionString: "0.1.0"
-        CFBundleVersion: "1"
+        CFBundleShortVersionString: "0.2.0"
+        CFBundleVersion: "2"
         UILaunchScreen: {}
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false

@@ -17,28 +17,40 @@ jobs:
       - name: Generate project
         run: xcodegen generate
 
-      - name: Build unsigned app
+      - name: Build both apps
         run: |
-          xcodebuild \
-            -project DropsLab.xcodeproj \
-            -scheme DropsLab \
-            -configuration Release \
-            -sdk iphoneos \
-            -derivedDataPath build \
-            CODE_SIGN_IDENTITY="" \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGNING_ALLOWED=NO \
-            build
+          for SCHEME in Drops DropsLab; do
+            echo "=== building $SCHEME ==="
+            xcodebuild \
+              -project DropsLab.xcodeproj \
+              -scheme "$SCHEME" \
+              -configuration Release \
+              -sdk iphoneos \
+              -derivedDataPath build \
+              CODE_SIGN_IDENTITY="" \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGNING_ALLOWED=NO \
+              build
+          done
 
-      - name: Package unsigned .ipa
+      - name: Package unsigned .ipa files
         run: |
-          APP=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' | head -n 1)
-          echo "app: $APP"
-          mkdir -p Payload
-          cp -R "$APP" Payload/
-          zip -qry DropsLab-unsigned.ipa Payload
+          # Each scheme produces its own .app; package them one at a time, because a
+          # single Payload folder would merge both apps into one broken bundle.
+          for SCHEME in Drops DropsLab; do
+            APP="build/Build/Products/Release-iphoneos/$SCHEME.app"
+            echo "packaging $APP"
+            rm -rf Payload
+            mkdir -p Payload
+            cp -R "$APP" Payload/
+            zip -qry "$SCHEME-unsigned.ipa" Payload
+            rm -rf Payload
+          done
+          ls -la *.ipa
 
       - uses: actions/upload-artifact@v4
         with:
-          name: DropsLab-unsigned-ipa
-          path: DropsLab-unsigned.ipa
+          name: drops-unsigned-ipas
+          path: |
+            Drops-unsigned.ipa
+            DropsLab-unsigned.ipa
